@@ -1,0 +1,5 @@
+carrier,tracking_number,order_number,phone,email
+np,20450000000001,A-1001,+380 67 111 22 33,olena@example.com
+np,20450000000002,A-1002,0671112244,ivan@example.com
+ukrposhta,0500100000001,A-1003,380671112255,maria@example.com
+np,20450000000003,A-1004,067-111-22-66,

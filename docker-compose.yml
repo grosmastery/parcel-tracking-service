@@ -1,0 +1,103 @@
+x-app-env: &app-env
+  DATABASE_URL: postgresql+asyncpg://parcel:parcel@db:5432/parcel
+  API_KEYS: ${API_KEYS:-dev-api-key}
+  NOVAPOSHTA_API_URL: ${NOVAPOSHTA_API_URL:-http://mock-carriers:8080/np/v2.0/json/}
+  NOVAPOSHTA_API_KEY: ${NOVAPOSHTA_API_KEY:-}
+  UKRPOSHTA_API_URL: ${UKRPOSHTA_API_URL:-http://mock-carriers:8080/up/status-tracking/0.0.1}
+  UKRPOSHTA_API_TOKEN: ${UKRPOSHTA_API_TOKEN:-}
+  POLL_INTERVAL_CREATED_MINUTES: ${POLL_INTERVAL_CREATED_MINUTES:-1}
+  POLL_INTERVAL_IN_TRANSIT_MINUTES: ${POLL_INTERVAL_IN_TRANSIT_MINUTES:-1}
+  POLL_INTERVAL_AT_OFFICE_MINUTES: ${POLL_INTERVAL_AT_OFFICE_MINUTES:-1}
+  POLL_ERROR_BACKOFF_MINUTES: ${POLL_ERROR_BACKOFF_MINUTES:-1}
+  POLLER_TICK_SECONDS: ${POLLER_TICK_SECONDS:-10}
+  REMINDER_TICK_SECONDS: ${REMINDER_TICK_SECONDS:-15}
+  NOTIFY_STATUSES: ${NOTIFY_STATUSES:-in_transit,at_office}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  EMAIL_FROM: ${EMAIL_FROM:-Shop <no-reply@shop.example>}
+  WEBHOOK_URL: ${WEBHOOK_URL:-http://mock-shop:9000/webhooks/parcels}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me}
+  WEBHOOK_MAX_BACKOFF_SECONDS: ${WEBHOOK_MAX_BACKOFF_SECONDS:-60}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: parcel
+      POSTGRES_PASSWORD: parcel
+      POSTGRES_DB: parcel
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    ports:
+      - "${DB_HOST_PORT:-55433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parcel -d parcel"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    environment: *app-env
+    ports:
+      - "${API_HOST_PORT:-8100}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    environment: *app-env
+    depends_on:
+      api:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "${MAILPIT_UI_HOST_PORT:-8126}:8025"
+      - "${MAILPIT_SMTP_HOST_PORT:-1126}:1025"
+
+  mock-carriers:
+    build: ./mock_carriers
+    environment:
+      MOCK_AUTO_ADVANCE_SECONDS: ${MOCK_AUTO_ADVANCE_SECONDS:-60}
+    ports:
+      - "${MOCK_CARRIERS_HOST_PORT:-8180}:8080"
+
+  mock-shop:
+    build: ./mock_shop
+    environment:
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me}
+    volumes:
+      - shopdata:/data
+    ports:
+      - "${MOCK_SHOP_HOST_PORT:-9100}:9000"
+
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    command: ["pytest", "-q", "-p", "no:cacheprovider"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://parcel:parcel@db:5432/parcel_test
+      NOVAPOSHTA_API_KEY: test-np-key
+      UKRPOSHTA_API_TOKEN: test-up-token
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  shopdata:
